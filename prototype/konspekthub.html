@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>КонспектХаб — демо-прототип</title>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--ink:#1d2433;--mut:#667085;--pri:#2f5597;--acc:#f2a900;--ok:#2e7d32;--bad:#c62828;--line:#dde3ee}
+*{box-sizing:border-box}body{margin:0;font-family:"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:15px}
+header{background:var(--pri);color:#fff;padding:10px 20px;display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+header h1{font-size:20px;margin:0 12px 0 0}header nav{display:flex;gap:4px;flex:1}
+nav button{background:transparent;color:#dbe6ff;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font-size:15px}
+nav button.on,nav button:hover{background:rgba(255,255,255,.18);color:#fff}
+.who{display:flex;align-items:center;gap:8px;font-size:13px}.who select{padding:5px;border-radius:6px;border:0}
+.demo{background:#fff8e1;color:#6b4e00;padding:6px 20px;font-size:13px;border-bottom:1px solid #f1dca0}
+main{max-width:1000px;margin:18px auto;padding:0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px}
+.filters{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:8px;margin-bottom:14px}
+input,select,textarea{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;width:100%}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+button.btn{background:var(--pri);color:#fff;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font:inherit}
+button.btn.sec{background:#e8eef9;color:var(--pri)}button.btn.warn{background:#fdecea;color:var(--bad)}button.btn.ok{background:#e6f4ea;color:var(--ok)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.sp{flex:1}
+.tag{display:inline-block;background:#eef2fb;color:var(--pri);border-radius:999px;padding:2px 10px;font-size:12px;margin:2px 4px 2px 0}
+.tag.lvl{background:#fff4d6;color:#7a5600}.tag.bad{background:#fdecea;color:var(--bad)}
+.stars{color:var(--acc);letter-spacing:2px;font-size:17px}.mut{color:var(--mut);font-size:13px}
+h2{margin:6px 0 12px}h3{margin:0 0 4px}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.stat{font-size:32px;font-weight:700;color:var(--pri)}.bar{height:10px;border-radius:6px;background:#e5eaf5;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;background:var(--pri)}
+.msg{padding:10px 12px;border-radius:8px;margin:10px 0;font-size:14px}.msg.err{background:#fdecea;color:var(--bad)}.msg.okk{background:#e6f4ea;color:var(--ok)}.msg.warn{background:#fff8e1;color:#6b4e00}
+.modal{position:fixed;inset:0;background:rgba(15,22,40,.55);display:flex;align-items:center;justify-content:center;padding:14px}.modal>div{background:#fff;border-radius:14px;max-width:560px;width:100%;max-height:90vh;overflow:auto;padding:18px}
+.star-in span{font-size:28px;cursor:pointer;color:#c9d1e3}.star-in span.on{color:var(--acc)}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}
+@media(max-width:700px){.filters,.grid2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>📚 КонспектХаб</h1>
+  <nav id="nav"></nav>
+  <div class="who">Вы вошли как:<select id="who"></select></div>
+</header>
+<div class="demo">Демо-прототип: интерфейс и бизнес-логика работают в браузере, данные хранятся в памяти страницы (сервер и БД спроектированы в schema.sql, но не подключены). После обновления страницы данные сбрасываются.</div>
+<main id="app"></main>
+<div id="modal"></div>
+
+<script>
+/*CORE_START*/
+const Core=(function(){
+  const DAY=86400000;
+  const LEVELS=[{name:'Новичок',min:0,perDay:1,perWeek:3},{name:'Участник',min:20,perDay:3,perWeek:21},{name:'Эксперт',min:100,perDay:10,perWeek:70}];
+  const MAX_SIZE=20*1024*1024, TYPES=['application/pdf','image/jpeg','image/png'];
+  function levelOf(r){let l=LEVELS[0];for(const x of LEVELS) if(r>=x.min) l=x;return l;}
+  function nextLevel(r){return LEVELS.find(x=>x.min>r)||null;}
+  function reputation(S,uid){
+    const u=S.users.find(x=>x.id===uid);let A=0,N=0,D=0;
+    for(const n of S.notes){ if(n.authorId!==uid||n.status==='deleted') continue;
+      D+=n.downloadedBy.length;
+      for(const r of n.ratings){ if(r.value>=4)A++; else if(r.value<=2)N++; } }
+    const P=u.plagiarism||0,F=u.falseReports||0,B=(u.bonus||0);
+    const R=Math.max(0,2*A+Math.floor(D/5)-N-30*P-5*F+B);
+    return {R,A,N,D,P,F,B};
+  }
+  function touch(S,uid,reason,now){
+    const u=S.users.find(x=>x.id===uid);const R=reputation(S,uid).R;
+    if(u.lastR===undefined) u.lastR=R;
+    if(R!==u.lastR){S.log.push({userId:uid,delta:R-u.lastR,reason,ts:now});u.lastR=R;}
+  }
+  const norm=s=>String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  function checkUpload(S,user,meta,hash,now){
+    if(user.bannedUntil&&user.bannedUntil>now) return {ok:false,code:'BANNED',msg:'Загрузка временно заблокирована до '+new Date(user.bannedUntil).toLocaleDateString('ru-RU')+' (подтверждённый плагиат).'};
+    if(!TYPES.includes(meta.type)) return {ok:false,code:'BAD_TYPE',msg:'Допустимы только PDF, JPG и PNG.'};
+    if(meta.size>MAX_SIZE) return {ok:false,code:'TOO_BIG',msg:'Размер файла больше 20 МБ.'};
+    if(!meta.title||!meta.subject||!meta.teacher||!meta.semester) return {ok:false,code:'NO_TAGS',msg:'Заполните название, предмет, преподавателя и семестр.'};
+    const dup=S.notes.find(n=>n.hash===hash&&n.status!=='deleted');
+    if(dup) return {ok:false,code:'DUPLICATE',msg:'Такой файл уже загружен: «'+dup.title+'». Дубликаты не принимаются.',dupId:dup.id};
+    const lvl=levelOf(reputation(S,user.id).R);
+    const mine=S.notes.filter(n=>n.authorId===user.id);
+    const d=mine.filter(n=>now-n.createdAt<DAY).length, w=mine.filter(n=>now-n.createdAt<7*DAY).length;
+    if(d>=lvl.perDay) return {ok:false,code:'LIMIT_DAY',msg:'Дневной лимит уровня «'+lvl.name+'»: '+lvl.perDay+'. Повышайте репутацию, чтобы загружать больше.'};
+    if(w>=lvl.perWeek) return {ok:false,code:'LIMIT_WEEK',msg:'Недельный лимит уровня «'+lvl.name+'»: '+lvl.perWeek+'.'};
+    const sim=S.notes.find(n=>n.authorId!==user.id&&n.status!=='deleted'&&norm(n.title)===norm(meta.title)&&norm(n.subject)===norm(meta.subject)&&norm(n.teacher)===norm(meta.teacher));
+    return {ok:true,code:'OK',similar:!!sim,msg:sim?'Похожий конспект уже есть, загрузка помечена для проверки модератором.':'Конспект опубликован.'};
+  }
+  function addNote(S,user,meta,hash,now,blobUrl,similar){
+    const lvl=levelOf(reputation(S,user.id).R);
+    const n={id:'n'+(S.seq++),authorId:user.id,title:meta.title,subject:meta.subject,teacher:meta.teacher,semester:meta.semester,tags:meta.tags||[],
+      hash,type:meta.type,size:meta.size,fileName:meta.fileName||'',blobUrl:blobUrl||null,createdAt:now,
+      status:'published',unverified:lvl.name==='Новичок',similar:!!similar,ratings:[],downloadedBy:[],reports:[]};
+    S.notes.push(n);return n;
+  }
+  function rate(S,note,user,value,comment,now){
+    if(note.authorId===user.id) return {ok:false,code:'OWN',msg:'Нельзя оценивать собственный конспект.'};
+    if(!Number.isInteger(value)||value<1||value>5) return {ok:false,code:'RANGE',msg:'Оценка должна быть от 1 до 5.'};
+    const ex=note.ratings.find(r=>r.userId===user.id);
+    if(ex){ex.value=value;ex.comment=comment||'';ex.ts=now;}
+    else{
+      note.ratings.push({userId:user.id,value,comment:comment||'',ts:now});
+      const today=S.notes.flatMap(n=>n.ratings).filter(r=>r.userId===user.id&&now-r.ts<DAY).length;
+      if(today<=3) user.bonus=(user.bonus||0)+1;
+    }
+    touch(S,note.authorId,'Оценка конспекта «'+note.title+'»',now);touch(S,user.id,'Бонус за оценку чужого конспекта',now);
+    return {ok:true,code:'OK',msg:'Оценка сохранена.'};
+  }
+  function avg(note){return note.ratings.length?note.ratings.reduce((a,r)=>a+r.value,0)/note.ratings.length:0;}
+  function download(S,note,user,now){
+    if(!note.downloadedBy.includes(user.id)) note.downloadedBy.push(user.id);
+    touch(S,note.authorId,'Скачивание конспекта «'+note.title+'»',now);return {ok:true};
+  }
+  function report(S,note,user,reason,now){
+    if(note.authorId===user.id) return {ok:false,code:'OWN',msg:'Нельзя жаловаться на собственный конспект.'};
+    if(!reason) return {ok:false,code:'NO_REASON',msg:'Укажите причину жалобы.'};
+    if(note.reports.some(r=>r.userId===user.id)) return {ok:false,code:'DUP_REPORT',msg:'Вы уже подавали жалобу на этот конспект.'};
+    note.reports.push({userId:user.id,reason,ts:now,status:'open'});
+    const open=new Set(note.reports.filter(r=>r.status==='open').map(r=>r.userId));
+    if(open.size>=3&&note.status==='published') note.status='hidden';
+    return {ok:true,code:'OK',hidden:note.status==='hidden',msg:'Жалоба отправлена модераторам.'};
+  }
+  // decision: 'delete' | 'keep' | 'keep_false'
+  function resolve(S,note,decision,now){
+    const author=S.users.find(u=>u.id===note.authorId);
+    if(decision==='delete'){
+      note.status='deleted';author.plagiarism=(author.plagiarism||0)+1;author.bannedUntil=now+7*DAY;
+      note.reports.forEach(r=>r.status='confirmed');
+    }else{
+      note.status='published';
+      note.reports.filter(r=>r.status==='open').forEach(r=>{r.status='dismissed';
+        if(decision==='keep_false'){const rp=S.users.find(u=>u.id===r.userId);rp.falseReports=(rp.falseReports||0)+1;touch(S,rp.id,'Отклонённая (ложная) жалоба',now);}});
+    }
+    touch(S,author.id,decision==='delete'?'Подтверждённый плагиат':'Жалоба отклонена',now);
+    return {ok:true};
+  }
+  async function sha256(buf){
+    if(typeof crypto!=='undefined'&&crypto.subtle){
+      const h=await crypto.subtle.digest('SHA-256',buf);
+      return Array.from(new Uint8Array(h)).map(b=>b.toString(16).padStart(2,'0')).join('');
+    }
+    // запасной вариант для небезопасного контекста (не криптостойкий)
+    let h1=0xdeadbeef,h2=0x41c6ce57;const a=new Uint8Array(buf);
+    for(let i=0;i<a.length;i++){h1=Math.imul(h1^a[i],2654435761);h2=Math.imul(h2^a[i],1597334677);}
+    h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);
+    h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+    return 'fb'+(4294967296*(2097151&h2)+(h1>>>0)).toString(16).padStart(14,'0');
+  }
+  return {LEVELS,levelOf,nextLevel,reputation,touch,checkUpload,addNote,rate,avg,download,report,resolve,sha256,DAY};
+})();
+/*CORE_END*/
+</script>
+
+<script>
+const NOW=()=>Date.now();
+const S={seq:100,log:[],users:[
+  {id:'u1',name:'Анна Ковалёва',bonus:90},
+  {id:'u2',name:'Дмитрий Орлов',bonus:0},
+  {id:'u3',name:'Мария Соколова',bonus:25},
+  {id:'u4',name:'Олег Лебедев',bonus:12},
+  {id:'u5',name:'Игорь (модератор)',bonus:30,mod:true}],notes:[]};
+let me='u1',tab='catalog',sel=0,f={q:'',subject:'',teacher:'',semester:'',sort:'rating'},flash=null;
+(function seed(){
+  const t=NOW()-8*86400000;
+  const d=[['Конспект лекций: пределы и производные','Математический анализ','Петров И. А.','1 семестр',['лекции','экзамен'],'u1',[['u2',5,'Очень чётко, спасибо!'],['u3',4,''],['u4',5,'Помог на коллоквиуме']],11],
+   ['Линейная алгебра: матрицы и СЛАУ','Линейная алгебра','Смирнова Е. В.','1 семестр',['практика'],'u1',[['u2',4,'Хорошие примеры'],['u3',5,'']],7],
+   ['Основы программирования на Python','Информатика','Кузнецов Р. Д.','2 семестр',['лабораторные'],'u3',[['u1',4,'Не хватает раздела про файлы'],['u2',3,'']],4],
+   ['Физика: колебания и волны','Физика','Орлова Н. П.','2 семестр',['лекции','фото'],'u4',[['u1',3,'Часть страниц нечитаема']],2],
+   ['История России: шпаргалка к зачёту','История','Беляев С. К.','1 семестр',['зачёт'],'u3',[['u1',5,'']],6]];
+  d.forEach((x,i)=>S.notes.push({id:'n'+(i+1),authorId:x[5],title:x[0],subject:x[1],teacher:x[2],semester:x[3],tags:x[4],hash:'seed'+(i+1),type:'application/pdf',size:1.4e6+i*2e5,fileName:'demo'+(i+1)+'.pdf',blobUrl:null,createdAt:t+i*3600000,status:'published',unverified:false,similar:false,
+   ratings:x[6].map(r=>({userId:r[0],value:r[1],comment:r[2],ts:t})),downloadedBy:Array.from({length:x[7]},(_,k)=>'seed_user'+k),reports:[]}));
+  S.users.forEach(u=>u.lastR=Core.reputation(S,u.id).R);
+})();
+const $=s=>document.querySelector(s),cur=()=>S.users.find(u=>u.id===me),uname=id=>(S.users.find(u=>u.id===id)||{name:'Студент'}).name;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const stars=v=>'★'.repeat(Math.round(v))+'☆'.repeat(5-Math.round(v));
+const fmt=n=>n>=1e6?(n/1e6).toFixed(1)+' МБ':Math.round(n/1e3)+' КБ';
+function setFlash(t,m){flash={t,m};}
+function nav(){const t=[['catalog','Каталог'],['upload','Загрузить'],['profile','Личный кабинет']];if(cur().mod)t.push(['mod','Модерация']);
+  $('#nav').innerHTML=t.map(x=>`<button data-tab="${x[0]}" class="${tab===x[0]?'on':''}">${x[1]}</button>`).join('');
+  $('#who').innerHTML=S.users.map(u=>`<option value="${u.id}" ${u.id===me?'selected':''}>${esc(u.name)}</option>`).join('');}
+function fl(){if(!flash)return'';const h=`<div class="msg ${flash.t}">${esc(flash.m)}</div>`;flash=null;return h;}
+function opts(k,l){return `<option value="">${l}</option>`+[...new Set(S.notes.filter(n=>n.status!=='deleted').map(n=>n[k]))].sort().map(v=>`<option ${f[k]===v?'selected':''}>${esc(v)}</option>`).join('');}
+function card(n){const a=S.users.find(u=>u.id===n.authorId),lv=Core.levelOf(Core.reputation(S,a.id).R),av=Core.avg(n);
+  return `<div class="card"><div class="row"><div class="sp"><h3>${esc(n.title)}</h3>
+  <div class="mut">${esc(n.subject)} · ${esc(n.teacher)} · ${esc(n.semester)}</div>
+  <div>${n.tags.map(t=>`<span class="tag">#${esc(t)}</span>`).join('')}${n.unverified?'<span class="tag lvl">не проверено</span>':''}${n.similar?'<span class="tag bad">на проверке</span>':''}</div></div>
+  <div style="text-align:right"><div class="stars">${av?stars(av):'—'}</div><div class="mut">${av?av.toFixed(1):'нет оценок'} (${n.ratings.length}) · ⬇ ${n.downloadedBy.length}</div></div></div>
+  <div class="row" style="margin-top:10px"><span class="mut">Автор: ${esc(a.name)} <span class="tag lvl">${lv.name}</span></span><span class="sp"></span>
+  <button class="btn" data-act="dl" data-id="${n.id}">Скачать</button><button class="btn sec" data-act="open" data-id="${n.id}">Оценки и отзывы</button><button class="btn warn" data-act="rep" data-id="${n.id}">Пожаловаться</button></div></div>`;}
+function catalog(){let L=S.notes.filter(n=>n.status==='published');
+  const q=f.q.toLowerCase();L=L.filter(n=>(!q||(n.title+n.subject+n.teacher+n.tags.join(' ')).toLowerCase().includes(q))&&(!f.subject||n.subject===f.subject)&&(!f.teacher||n.teacher===f.teacher)&&(!f.semester||n.semester===f.semester));
+  L.sort((a,b)=>f.sort==='rating'?Core.avg(b)-Core.avg(a):f.sort==='dl'?b.downloadedBy.length-a.downloadedBy.length:b.createdAt-a.createdAt);
+  return fl()+`<h2>Каталог конспектов</h2><div class="filters"><input id="fq" placeholder="Поиск по названию, предмету, тегам" value="${esc(f.q)}">
+  <select data-f="subject">${opts('subject','Все предметы')}</select><select data-f="teacher">${opts('teacher','Все преподаватели')}</select><select data-f="semester">${opts('semester','Все семестры')}</select>
+  <select data-f="sort"><option value="rating" ${f.sort==='rating'?'selected':''}>По рейтингу</option><option value="dl" ${f.sort==='dl'?'selected':''}>По скачиваниям</option><option value="new" ${f.sort==='new'?'selected':''}>Новые</option></select></div>
+  <div id="list">${L.map(card).join('')||'<div class="card mut">Ничего не найдено.</div>'}</div>`;}
+function upload(){const u=cur(),r=Core.reputation(S,u.id),lv=Core.levelOf(r.R);
+  return fl()+`<h2>Загрузить конспект</h2><div class="card"><div class="mut">Ваш уровень: <b>${lv.name}</b>. Лимит: ${lv.perDay} в сутки, ${lv.perWeek} в неделю. Каждый файл проверяется на дубликаты (SHA-256).</div>
+  <div class="grid2"><div><label>Файл (PDF, JPG, PNG до 20 МБ)</label><input type="file" id="uf" accept=".pdf,.jpg,.jpeg,.png"></div><div><label>Название</label><input id="ut"></div>
+  <div><label>Предмет</label><input id="us"></div><div><label>Преподаватель</label><input id="up"></div><div><label>Семестр</label><input id="um" placeholder="например, 3 семестр"></div><div><label>Теги (через запятую)</label><input id="ug"></div></div>
+  <div style="margin-top:14px"><button class="btn" data-act="up">Опубликовать</button></div></div>`;}
+function profile(){const u=cur(),r=Core.reputation(S,u.id),lv=Core.levelOf(r.R),nx=Core.nextLevel(r.R),mine=S.notes.filter(n=>n.authorId===u.id&&n.status!=='deleted');
+  const pct=nx?Math.round((r.R-lv.min)/(nx.min-lv.min)*100):100;
+  const ban=u.bannedUntil&&u.bannedUntil>NOW()?`<div class="msg err">Загрузка заблокирована до ${new Date(u.bannedUntil).toLocaleDateString('ru-RU')}.</div>`:'';
+  return fl()+ban+`<h2>Личный кабинет: ${esc(u.name)}</h2><div class="grid2"><div class="card"><div class="mut">Рейтинг автора</div><div class="stat">${r.R}</div>
+  <span class="tag lvl">${lv.name}</span><div class="bar"><i style="width:${pct}%"></i></div><div class="mut">${nx?'До уровня «'+nx.name+'»: '+(nx.min-r.R)+' б.':'Максимальный уровень'}</div></div>
+  <div class="card"><div class="mut">Расчёт по формуле R = 2·A + ⌊D/5⌋ − N − 30·P − 5·F + бонус</div>
+  <table><tr><td>A — оценок 4–5</td><td>${r.A}</td></tr><tr><td>D — скачиваний</td><td>${r.D}</td></tr><tr><td>N — оценок 1–2</td><td>${r.N}</td></tr><tr><td>P — подтверждённых плагиатов</td><td>${r.P}</td></tr><tr><td>F — ложных жалоб</td><td>${r.F}</td></tr><tr><td>Бонус за оценки чужих конспектов</td><td>${r.B}</td></tr></table></div></div>
+  <h3>Мои конспекты (${mine.length})</h3>${mine.map(n=>`<div class="card"><b>${esc(n.title)}</b> <span class="mut">· ${esc(n.subject)} · ⭐ ${Core.avg(n)?Core.avg(n).toFixed(1):'—'} · ⬇ ${n.downloadedBy.length}${n.status==='hidden'?' · скрыт (жалобы)':''}</span></div>`).join('')||'<div class="card mut">Пока нет загрузок.</div>'}
+  <h3 style="margin-top:14px">История начислений</h3><div class="card"><table>${S.log.filter(l=>l.userId===u.id).slice(-8).reverse().map(l=>`<tr><td>${new Date(l.ts).toLocaleString('ru-RU')}</td><td>${esc(l.reason)}</td><td><b style="color:${l.delta>0?'var(--ok)':'var(--bad)'}">${l.delta>0?'+':''}${l.delta}</b></td></tr>`).join('')||'<tr><td class="mut">Событий пока нет</td></tr>'}</table></div>`;}
+function mod(){const q=S.notes.filter(n=>n.reports.some(r=>r.status==='open'));
+  return fl()+`<h2>Модерация жалоб</h2>`+(q.map(n=>`<div class="card"><b>${esc(n.title)}</b> <span class="mut">· автор ${esc(uname(n.authorId))} · статус: ${n.status==='hidden'?'скрыт':'опубликован'}${n.similar?' · похож на другой':''}</span>
+  <ul>${n.reports.filter(r=>r.status==='open').map(r=>`<li>${esc(r.reason)} <span class="mut">— ${esc(uname(r.userId))}</span></li>`).join('')}</ul>
+  <div class="row"><button class="btn warn" data-act="res" data-d="delete" data-id="${n.id}">Удалить (плагиат)</button><button class="btn ok" data-act="res" data-d="keep" data-id="${n.id}">Оставить</button><button class="btn sec" data-act="res" data-d="keep_false" data-id="${n.id}">Оставить, жалоба ложная</button></div></div>`).join('')||'<div class="card mut">Очередь пуста.</div>');}
+function render(){nav();$('#app').innerHTML={catalog,upload,profile,mod}[tab]();}
+function modal(h){$('#modal').innerHTML=h?`<div class="modal" data-act="close"><div>${h}</div></div>`:'';}
+function detail(id){const n=S.notes.find(x=>x.id===id),mineR=n.ratings.find(r=>r.userId===me);sel=mineR?mineR.value:0;
+  modal(`<h3>${esc(n.title)}</h3><div class="mut">${esc(n.subject)} · ${esc(n.teacher)} · ${esc(n.semester)}</div>
+  <div style="margin:10px 0">${n.ratings.map(r=>`<div style="border-bottom:1px solid var(--line);padding:6px 0"><span class="stars">${stars(r.value)}</span> <b>${esc(uname(r.userId))}</b><div>${esc(r.comment)||'<span class="mut">без комментария</span>'}</div></div>`).join('')||'<div class="mut">Оценок пока нет.</div>'}</div>
+  <label>Ваша оценка</label><div class="star-in" id="si">${[1,2,3,4,5].map(i=>`<span data-s="${i}" class="${i<=sel?'on':''}">★</span>`).join('')}</div>
+  <label>Комментарий</label><textarea id="rc" rows="3">${mineR?esc(mineR.comment):''}</textarea><div id="rm"></div>
+  <div class="row" style="margin-top:10px"><button class="btn" data-act="rate" data-id="${id}">Сохранить оценку</button><button class="btn sec" data-act="close2">Закрыть</button></div>`);}
+document.addEventListener('click',async e=>{
+  const t=e.target.closest('[data-tab],[data-act],#si span');if(!t)return;
+  if(t.dataset.tab){tab=t.dataset.tab;render();return;}
+  if(t.dataset.s){sel=+t.dataset.s;document.querySelectorAll('#si span').forEach(s=>s.classList.toggle('on',+s.dataset.s<=sel));return;}
+  const a=t.dataset.act,id=t.dataset.id,n=id&&S.notes.find(x=>x.id===id);
+  if(a==='close'){if(e.target===t)modal('');return;} if(a==='close2'){modal('');return;}
+  if(a==='open')detail(id);
+  if(a==='dl'){Core.download(S,n,cur(),NOW());const url=n.blobUrl||URL.createObjectURL(new Blob(['Демо-файл конспекта «'+n.title+'»'],{type:'text/plain'}));
+    const l=document.createElement('a');l.href=url;l.download=n.fileName||'demo.txt';l.click();setFlash('okk','Файл скачан: «'+n.title+'».');render();}
+  if(a==='rate'){const r=Core.rate(S,n,cur(),sel,$('#rc').value,NOW());if(!r.ok){$('#rm').innerHTML=`<div class="msg err">${esc(r.msg)}</div>`;return;}modal('');setFlash('okk',r.msg);render();}
+  if(a==='rep'){const reason=prompt('Причина жалобы (например, «Плагиат: скопировано из чужого конспекта»):');if(reason===null)return;const r=Core.report(S,n,cur(),reason.trim(),NOW());setFlash(r.ok?'okk':'err',r.msg+(r.hidden?' Конспект временно скрыт до решения модератора.':''));render();}
+  if(a==='res'){Core.resolve(S,n,t.dataset.d,NOW());setFlash('okk','Решение сохранено.');render();}
+  if(a==='up'){const file=$('#uf').files[0];if(!file){setFlash('err','Выберите файл.');render();return;}
+    const meta={type:file.type,size:file.size,fileName:file.name,title:$('#ut').value.trim(),subject:$('#us').value.trim(),teacher:$('#up').value.trim(),semester:$('#um').value.trim(),tags:$('#ug').value.split(',').map(x=>x.trim()).filter(Boolean)};
+    const hash=await Core.sha256(await file.arrayBuffer());const c=Core.checkUpload(S,cur(),meta,hash,NOW());
+    if(!c.ok){setFlash('err',c.msg);render();return;}
+    Core.addNote(S,cur(),meta,hash,NOW(),URL.createObjectURL(file),c.similar);setFlash(c.similar?'warn':'okk',c.msg);tab='catalog';render();}
+});
+document.addEventListener('change',e=>{if(e.target.id==='who'){me=e.target.value;if(tab==='mod'&&!cur().mod)tab='catalog';render();}
+  if(e.target.dataset&&e.target.dataset.f){f[e.target.dataset.f]=e.target.value;render();}});
+document.addEventListener('input',e=>{if(e.target.id==='fq'){f.q=e.target.value;const p=e.target.selectionStart;render();const i=$('#fq');i.focus();i.setSelectionRange(p,p);}});
+render();
+</script>
+</body>
+</html>
